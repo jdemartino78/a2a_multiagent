@@ -1,0 +1,494 @@
+manifest:
+  version: "0.1.3"
+  schema: https://a2as.org/cert/schema
+  subject:
+    name: jdemartino78/a2a_multiagent
+    source: https://github.com/jdemartino78/a2a_multiagent
+    branch: main
+    commit: "a43bdf47"
+    scope: [calendar_agent/__main__.py, calendar_agent/adk_agent.py, horizon_agent/__main__.py, horizon_agent/horizon_agent.py,
+      host_agent/persistent_task_store.py, host_agent/remote_agent_connection.py, host_agent/routing_agent.py, weather_agent/__main__.py,
+      weather_agent/weather_agent.py]
+  issued:
+    by: A2AS.org
+    at: '2026-02-11T16:52:26Z'
+    url: https://a2as.org/certified/agents/jdemartino78/a2a_multiagent
+  signatures:
+    digest: sha256:uCTOfJGrki94f99SC-JQhTV3AWjOdP6O2pyqsSxpekY
+    key: ed25519:3wsuY5dafuRhpxx8ft8udUQn9GaOa-xw-5hmwydbSEU
+    sig: ed25519:rCXP9gz4F7fJ3qeB8QZKZDQwfiWK0aIlfLHGW5RUirQbuqiN3vU-gJgRaBdDpZU19NKRm2MP4QuUS4NV9EcECQ
+
+agents:
+  adk_agent:
+    type: instance
+    models: [gemini-2.5-pro]
+    tools: [toolset]
+    params:
+      name: calendar_agent
+      description: An agent that can help manage a user's calendar
+      instruction: [You are an agent that can help manage a user's calendar., Users will request information about the state
+          of their calendar or to make changes to, their calendar. Use the provided tools for interacting with the calendar
+          API., 'If not specified, assume the calendar the user wants is the ''primary'' calendar.', 'When using the Calendar
+          API tools, use well-formed RFC3339 timestamps.', 'Today is {datetime.datetime.now}.']
+      function: create_agent
+  agent.create_agent.1:
+    type: factory
+    models: [gemini-2.5-pro]
+    tools: [send_message, list_available_agents]
+    params:
+      name: Routing_agent
+      instruction: self.root_instruction
+      description: This Routing agent orchestrates user requests by delegating them to specialized downstream agents.
+      function: create_agent
+      instance: agent.create_agent
+  agent.create_weather_agent:
+    type: factory
+    models: [gemini-2.5-flash]
+    tools: [weather_mcp]
+    mcp: [weather_mcp.0]
+    params:
+      name: weather_agent
+      description: An agent that can help questions about weather
+      instruction: [You are a specialized weather forecast assistant. Your primary function is to utilize the provided tools
+          to retrieve and relay weather information in response to user queries. You must rely exclusively on these tools
+          for data and refrain from inventing information. Ensure that all responses include the detailed output from the
+          tools used and are formatted in Markdown]
+      function: create_weather_agent
+  root_agent:
+    type: instance
+    models: [gemini-2.5-flash]
+    tools: [get_order_status]
+    params:
+      name: horizon_agent
+      description: Agent that can check order status for the Horizon tenant.
+      instruction: [You are an agent that can check the status of orders. Use the get_order_status tool.]
+
+models:
+  gemini-2.5-flash:
+    type: literal
+    agents: [root_agent, agent.create_weather_agent]
+  gemini-2.5-pro:
+    type: function
+    agents: [adk_agent, agent.create_agent.1]
+    params:
+      wrapper: LiteLlm
+      model: gemini-2.5-pro
+
+tools:
+  get_order_status:
+    type: function
+    agents: [root_agent]
+    params:
+      description: |-
+        Gets the status of a specific order.
+
+        Args:
+          order_id: The ID of the order to check.
+
+        Returns:
+          A string indicating the order status.
+  list_available_agents:
+    type: function
+    agents: [agent.create_agent.1]
+    params:
+      module: self.list_available_agents
+      description: |-
+        Provides a user-friendly list of available agents and their capabilities.
+        This tool is intended to be called when the user asks what the system can do.
+
+        Returns:
+            A formatted string listing the available agents.
+  send_message:
+    type: function
+    agents: [agent.create_agent.1]
+    params:
+      module: self.send_message
+      description: |-
+        Sends a message to the downstream agent, handling authentication if required.
+
+        Args:
+            message_request: The A2A `SendMessageRequest` object to send.
+            headers: An optional dictionary of headers. If it contains an
+                     `Authorization` header, a temporary, authenticated client
+                     will be used for this request.
+
+        Returns:
+            The `SendMessageResponse` from the downstream agent.
+  toolset:
+    type: function
+    agents: [adk_agent]
+  weather_mcp:
+    type: mcp
+    agents: [agent.create_weather_agent]
+    params:
+      class: MCPToolset
+      mcp_server: weather_mcp
+
+mcp:
+  weather_mcp.0:
+    type: process
+    agents: [agent.create_weather_agent]
+    params:
+      class: MCPToolset
+      connection_type: StdioServerParameters
+      command: python
+      args: [weather_agent/weather_mcp.py]
+      instance: weather_mcp
+  weather_mcp.1:
+    type: process
+    params:
+      class: MCPToolset
+      connection_type: StdioServerParameters
+      command: python
+      args: [weather_agent/weather_mcp.py]
+      function: create_weather_agent
+
+imports:
+  A2AClient: a2a.client.A2AClient
+  A2AStarletteApplication: a2a.server.apps.A2AStarletteApplication
+  ADKAgentExecutor: adk_agent_executor.ADKAgentExecutor
+  Agent: google.adk.Agent
+  AgentCapabilities: a2a.types.AgentCapabilities
+  AgentCard: a2a.types.AgentCard
+  AgentSkill: a2a.types.AgentSkill
+  argparse: argparse
+  Artifact: a2a.types.Artifact
+  asyncio: asyncio
+  AsyncIterator: collections.abc.AsyncIterator
+  AuthCredentials: starlette.authentication.AuthCredentials
+  AuthenticationBackend: starlette.authentication.AuthenticationBackend
+  AuthenticationMiddleware: starlette.middleware.authentication.AuthenticationMiddleware
+  AuthorizationCodeOAuthFlow: a2a.types.AuthorizationCodeOAuthFlow
+  base64: base64
+  BaseUser: starlette.authentication.BaseUser
+  CalendarToolset: google.adk.tools.google_api_tool.CalendarToolset
+  Callable: collections.abc.Callable
+  CallbackContext: google.adk.agents.callback_context.CallbackContext
+  click: click
+  contextlib: contextlib
+  create_agent: adk_agent.create_agent
+  create_weather_agent: weather_agent.create_weather_agent
+  DatabaseSessionService: google.adk.sessions.DatabaseSessionService
+  datetime: datetime
+  DefaultRequestHandler: a2a.server.request_handlers.DefaultRequestHandler
+  Event: google.adk.events.event.Event
+  EventActions: google.adk.events.event_actions.EventActions
+  FastAPI: fastapi.FastAPI
+  gr: gradio
+  HorizonAgentExecutor: adk_agent_executor.HorizonAgentExecutor
+  HTTPConnection: starlette.requests.HTTPConnection
+  httpx: httpx
+  InMemoryArtifactService: google.adk.artifacts.InMemoryArtifactService
+  InMemoryMemoryService: google.adk.memory.in_memory_memory_service.InMemoryMemoryService
+  InMemorySessionService: google.adk.sessions.InMemorySessionService
+  InMemoryTaskStore: a2a.server.tasks.InMemoryTaskStore
+  json: json
+  JSONResponse: fastapi.responses.JSONResponse
+  JSONRPCErrorResponse: a2a.types.JSONRPCErrorResponse
+  List: typing.List
+  LiteLlm: google.adk.models.lite_llm.LiteLlm
+  LlmAgent: google.adk.agents.LlmAgent
+  load_dotenv: dotenv.load_dotenv
+  logging: logging
+  MCPToolset: google.adk.tools.mcp_tool.mcp_toolset.MCPToolset
+  Message: a2a.types.Message
+  MessageSendParams: a2a.types.MessageSendParams
+  Middleware: starlette.middleware.Middleware
+  OAuth2SecurityScheme: a2a.types.OAuth2SecurityScheme
+  OAuthFlows: a2a.types.OAuthFlows
+  Optional: typing.Optional
+  os: os
+  Part: a2a.types.Part
+  PersistentTaskStore: persistent_task_store.PersistentTaskStore
+  pformat: pprint.pformat
+  PlainTextResponse: starlette.responses.PlainTextResponse
+  ReadonlyContext: google.adk.agents.readonly_context.ReadonlyContext
+  RedirectResponse: fastapi.responses.RedirectResponse
+  RemoteAgentConnections: remote_agent_connection.RemoteAgentConnections
+  Request: fastapi.Request
+  root_agent: horizon_agent.root_agent
+  Route: starlette.routing.Route
+  routing_agent: routing_agent
+  Runner: google.adk.runners.Runner
+  SecurityScheme: a2a.types.SecurityScheme
+  SendMessageRequest: a2a.types.SendMessageRequest
+  SendMessageResponse: a2a.types.SendMessageResponse
+  SendMessageSuccessResponse: a2a.types.SendMessageSuccessResponse
+  SimpleUser: starlette.authentication.SimpleUser
+  sqlite3: sqlite3
+  Starlette: starlette.applications.Starlette
+  StdioServerParameters: google.adk.tools.mcp_tool.mcp_toolset.StdioServerParameters
+  Task: a2a.types.Task
+  TaskArtifactUpdateEvent: a2a.types.TaskArtifactUpdateEvent
+  TaskState: a2a.types.TaskState
+  TaskStatus: a2a.types.TaskStatus
+  TaskStatusUpdateEvent: a2a.types.TaskStatusUpdateEvent
+  TaskStore: a2a.server.tasks.task_store.TaskStore
+  TaskUpdateCallback: remote_agent_connection.TaskUpdateCallback
+  ToolContext: google.adk.tools.tool_context.ToolContext
+  traceback: traceback
+  types: google.genai.types
+  urlencode: urllib.parse.urlencode
+  uuid: uuid
+  uvicorn: uvicorn
+  WeatherExecutor: weather_executor.WeatherExecutor
+
+functions:
+  __init__:
+    type: sync
+    module: host_agent.persistent_task_store
+    args: [self, db_path]
+  _async_init_components:
+    type: async
+    module: host_agent.routing_agent
+    args: [self, agent_cards]
+    params:
+      returns: None
+  _create_table:
+    type: sync
+    module: host_agent.persistent_task_store
+    args: [self]
+    params:
+      returns: None
+  _find_agent_card_by_type:
+    type: sync
+    module: host_agent.routing_agent
+    args: [self, agent_type, state]
+  _get_connection:
+    type: sync
+    module: host_agent.persistent_task_store
+    args: [self]
+    params:
+      returns: sqlite3.Connection
+  _internal_list_remote_agents:
+    type: sync
+    module: host_agent.routing_agent
+    args: [self]
+    params:
+      returns: list[dict]
+  _refresh_access_token:
+    type: async
+    module: host_agent.routing_agent
+    args: [self, refresh_token, agent_name, client_secret, tool_context]
+  authenticate:
+    type: async
+    module: calendar_agent.__main__
+    args: [self, conn]
+  create:
+    type: async
+    module: host_agent.routing_agent
+    args: [cls, task_store, session_service, app_name, user_id, session_id, agent_cards, task_callback, tenant_id]
+    params:
+      returns: RoutingAgent
+  create_agent:
+    type: sync
+    module: host_agent.routing_agent
+    args: [self]
+    params:
+      returns: Agent
+  create_weather_agent:
+    type: sync
+    module: weather_agent.weather_agent
+    params:
+      returns: LlmAgent
+  delete:
+    type: async
+    module: host_agent.persistent_task_store
+    args: [self, task_id]
+    params:
+      returns: None
+  get:
+    type: async
+    module: host_agent.persistent_task_store
+    args: [self, task_id]
+    params:
+      returns: Optional[Task]
+  get_agent:
+    type: sync
+    module: host_agent.remote_agent_connection
+    args: [self]
+    params:
+      returns: AgentCard
+  get_all_tasks:
+    type: async
+    module: host_agent.persistent_task_store
+    args: [self]
+    params:
+      returns: List[Task]
+  get_by_remote_task_id:
+    type: async
+    module: host_agent.persistent_task_store
+    args: [self, remote_task_id]
+    params:
+      returns: Optional[Task]
+  get_initialized_routing_agent_async:
+    type: async
+    module: host_agent.routing_agent
+    args: [tenant_id, session_service, app_name, user_id, session_id]
+    params:
+      returns: Agent
+  get_order_status:
+    type: async
+    module: horizon_agent.horizon_agent
+    args: [order_id]
+    params:
+      returns: str
+  get_response_from_agent:
+    type: async
+    module: host_agent.__main__
+    args: [message, history]
+    params:
+      returns: AsyncIterator[gr.ChatMessage]
+  get_task_status:
+    type: async
+    module: host_agent.__main__
+    args: [task_id]
+  handle_auth:
+    type: async
+    module: calendar_agent.__main__
+    args: [request]
+    params:
+      returns: PlainTextResponse
+  handle_callback:
+    type: async
+    module: host_agent.__main__
+    args: [request]
+  initiate_oauth_flow:
+    type: async
+    module: host_agent.routing_agent
+    args: [self, agent_name, security_details, task_id]
+    params:
+      returns: dict
+  list_available_agents:
+    type: sync
+    module: host_agent.routing_agent
+    args: [self]
+    params:
+      returns: str
+  main:
+    type: sync
+    module: horizon_agent.__main__
+  root_instruction:
+    type: sync
+    module: host_agent.routing_agent
+    args: [self, context]
+    params:
+      returns: str
+  save:
+    type: async
+    module: host_agent.persistent_task_store
+    args: [self, task]
+    params:
+      returns: None
+  send_message:
+    type: async
+    module: host_agent.remote_agent_connection
+    args: [self, message_request, headers]
+    params:
+      returns: SendMessageResponse
+  set_remote_task_id:
+    type: async
+    module: host_agent.persistent_task_store
+    args: [self, task_id, remote_task_id]
+    params:
+      returns: None
+  task_done:
+    type: async
+    module: host_agent.persistent_task_store
+    args: [self, task_id, response]
+    params:
+      returns: None
+  task_failed:
+    type: async
+    module: host_agent.persistent_task_store
+    args: [self, task_id, error]
+    params:
+      returns: None
+
+variables:
+  APP_URL:
+    type: env
+    params:
+      caller: [os.environ.get]
+      path: [weather_agent.__main__, horizon_agent.__main__]
+  GOOGLE_API_KEY:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [calendar_agent.__main__]
+  GOOGLE_CLIENT_ID:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [calendar_agent.__main__]
+  GOOGLE_CLIENT_SECRET:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [calendar_agent.__main__]
+  GOOGLE_GENAI_USE_VERTEXAI:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [calendar_agent.__main__]
+  IDP_URL:
+    type: env
+    params:
+      caller: [os.environ.get]
+      path: [calendar_agent.__main__, weather_agent.__main__, horizon_agent.__main__]
+  LITELLM_MODEL:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [calendar_agent.adk_agent, weather_agent.weather_agent]
+  REDIRECT_URI:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [host_agent.routing_agent]
+
+processes:
+  python:
+    type: mcp
+    actions: [exec]
+    args: [[weather_agent/weather_mcp.py]]
+    params:
+      caller: [StdioServerParameters]
+      shell: ["False"]
+
+networks:
+  accounts.google.com:
+    type: api
+    actions: [GET]
+    urls: [/o/oauth2/auth]
+    protocols: [https]
+    ports: ["443"]
+    params:
+      caller: [main]
+      links: [authorization_url]
+  agent_card:
+    type: api
+    actions: [GET]
+    protocols: [http]
+    ports: ["80"]
+    params:
+      caller: [main]
+      pattern: http://{host}:{port}/
+  localhost:
+    type: api
+    actions: [GET]
+    urls: [/]
+    protocols: [http]
+    ports: ["8083"]
+    params:
+      caller: [handle_callback]
+      links: [url]
+  oauth2.googleapis.com:
+    type: api
+    actions: [GET]
+    urls: [/token]
+    protocols: [https]
+    ports: ["443"]
+    params:
+      caller: [main]
+      links: [token_url]
